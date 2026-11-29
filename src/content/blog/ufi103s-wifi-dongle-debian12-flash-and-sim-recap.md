@@ -2,7 +2,7 @@
 title: '给21块钱的随身WiFi刷 Debian 12:最小最便宜的linux迷你电脑'
 description: '花 21 块钱淘了一根迅优 XUNYOU 4G 随身 Wi-Fi（安卓读作 UFI103S_V02_XY_YKM_DE_230327，PCB 背面丝印 UFI103S_V03），按“是什么 → 买来目的是什么、能做什么 → 怎么做（准备与把关） → 这个过程中怎么做的 → 最后刷完 → 过程中和刷完可能出现的问题”完整记录：先看硬件实物，说清为什么要花 21 块把它刷成最小最便宜的 ARM64 Linux 迷你主机及适用场景；再做 LBA 对齐、PhoneFeatures.odex GPIO 0–3 保卡槽把关、只拉黑 qcserial 保住 ESP32 串口与 8.76 GiB 空间测算；接着完成 adb 抓 20 份快照、9008 备份 4G 全盘与 19 分区、借 Windows NTFS 离线组包并用 debugfs 审计、全盘写盘与整盘 cmp 回读；最后用板载 eSIM 无卡测通基带锁回实体卡槽、清理只留 Linux 本地备份，并解决“一插上棒子就断网咋回事”（固定棒子 linux-usb-gadget MAC 并补全宿主机 IPv4/IPv6 防抢网关与 DNS）。'
 pubDate: '2026-11-28T14:59:44+08:00'
-updatedDate: '2026-11-29T12:24:37+08:00'
+updatedDate: '2026-11-29T12:26:37+08:00'
 heroImage: '../../assets/ufi103s-teardown-pcb-v03-edl-button.jpg'
 category: '开发'
 type: 'ai-organized'
@@ -254,7 +254,7 @@ export EDL="$HOME/workspace/ufi103s-debian/tools/edl-run"
 
 ### Q5 收尾后宿主机和棒子里分别装好了什么、`workspace` 多了多大？
 
-棒子内现在运行 Debian 12（`6.4.0-rc4` `aarch64`）、`/` 占 `879M`（余 `2.3G`）、USB RNDIS `192.168.68.1:22` SSH、Wi-Fi `wlan0` 热点（`10.42.0.1/24`）及 ADB（`0123456789`），开机默认已锁定 `sim:sel`。宿主机系统层另装有 `ripgrep 15.1.0` 与 `/etc/udev/rules.d/51-edl.rules`、`/etc/modprobe.d/blacklist-qcserial.conf`。
+棒子内现在运行 Debian 12（`6.4.0-rc4` `aarch64`）、`/` 占 `879M`（余 `2.3G`）、USB RNDIS `192.168.68.1:22` SSH、Wi-Fi `wlan0` 热点（`10.42.0.1/24`）及 ADB（`0123456789`），开机默认已锁定 `sim:sel`。宿主机系统层另装有 `ripgrep 15.1.0`；刷机期间曾临时配置过的 `/etc/udev/rules.d/51-edl.rules` 与 `/etc/modprobe.d/blacklist-qcserial.conf` 已在收尾确认不再进 9008 后卸除（见 Q9）。
 
 `workspace` 下只新增一个 `~/workspace/ufi103s-debian/` 目录，实测 **`4.0G`**（其中 95% 以上都是原厂备份，工具和引导包仅 `144M`）：
 
@@ -335,9 +335,9 @@ export EDL="$HOME/workspace/ufi103s-debian/tools/edl-run"
 
 2. **会不会误伤电脑上的其他设备？**
    - **`有线连接 1` 的防抢网配置零误伤**：只命中 MAC `1e:85:c0:87:17:48` 这根棒子；笔记本原生网口 `enp2s0`、手机 USB 共享网络、Type-C 有线扩展坞网卡或别的棒子都不会命中它。
-   - **刷机留下的两条规则分工清楚**：
+   - **刷机用过的两条宿主机规则已顺手拆干净**：
      - `/etc/udev/rules.d/51-edl.rules` 只匹配 `05c6:9008` 等 6 个下载/内存调试 USB VID:PID，与原有 `/etc/udev/rules.d/99-esp32.rules`（`303a`）完全错开；
-     - `/etc/modprobe.d/blacklist-qcserial.conf`（`blacklist qcserial`）是唯一一条按内核驱动生效的全局黑名单。它不挡 ESP32 `cdc_acm`、CH340 / CP210x / FTDI 串口、手机 ADB 或这根 Debian 棒子（走 `rndis_host`），**只会拦住同样依赖 Linux `qcserial` 串口驱动的旧式高通 / Sierra 蜂窝模组**。刷机完确认短期内不再进 9008，可直接在自己终端运行清理命令移除这两条规则（后续给其余棒子刷机时再临时按第 7 章 `# 1` 补回即可）。
+     - `/etc/modprobe.d/blacklist-qcserial.conf`（`blacklist qcserial`）是唯一一条按内核驱动生效的全局黑名单。它不挡 ESP32 `cdc_acm`、CH340 / CP210x / FTDI 串口、手机 ADB 或这根 Debian 棒子（走 `rndis_host`），**只会拦住同样依赖 Linux `qcserial` 串口驱动的旧式高通 / Sierra 蜂窝模组**。确认这根棒子不再进 9008 后，已实际运行第 7 章 `# 8` 将这两份文件从宿主机删除并重新加载 `qcserial`（`/etc/udev/rules.d/` 仅剩原有的 `99-esp32.rules`）；后续刷另外两根同款棒子时再当场按第 7 章 `# 1` 补回即可。
 
 3. **如果手头有 3 根同款棒子，以后刷第 2、第 3 根怎么处理才不冲突？**
    - **原机备份一机一档**：每根棒子必须独立走一次 9008 备份得到各自的 `bak-<15位IMEI>` 目录，绝不能把第 1 根的 `fsc`/`fsg`/`modemst1`/`modemst2`/`persist` 写入第 2、第 3 根；
