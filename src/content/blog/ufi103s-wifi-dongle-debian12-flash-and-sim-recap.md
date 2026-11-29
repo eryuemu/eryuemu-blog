@@ -2,7 +2,7 @@
 title: '给21块钱的随身WiFi刷 Debian 12:最小最便宜的linux迷你电脑'
 description: '花 21 块钱淘了一根迅优 XUNYOU 4G 随身 Wi-Fi（安卓读作 UFI103S_V02_XY_YKM_DE_230327，PCB 背面丝印 UFI103S_V03），按“是什么 → 买来目的是什么、能做什么 → 怎么做（准备与把关） → 这个过程中怎么做的 → 最后刷完 → 过程中和刷完可能出现的问题”完整记录：先看硬件实物，说清为什么要花 21 块把它刷成最小最便宜的 ARM64 Linux 迷你主机及适用场景；再做 LBA 对齐、PhoneFeatures.odex GPIO 0–3 保卡槽把关、只拉黑 qcserial 保住 ESP32 串口与 8.76 GiB 空间测算；接着完成 adb 抓 20 份快照、9008 备份 4G 全盘与 19 分区、借 Windows NTFS 离线组包并用 debugfs 审计、全盘写盘与整盘 cmp 回读；最后用板载 eSIM 无卡测通基带锁回实体卡槽、清理只留 Linux 本地备份，并解决“一插上棒子就断网咋回事”（固定棒子 linux-usb-gadget MAC 并补全宿主机 IPv4/IPv6 防抢网关与 DNS）。'
 pubDate: '2026-11-28T14:59:44+08:00'
-updatedDate: '2026-11-29T11:48:57+08:00'
+updatedDate: '2026-11-29T12:12:40+08:00'
 heroImage: '../../assets/ufi103s-teardown-pcb-v03-edl-button.jpg'
 category: '开发'
 type: 'ai-organized'
@@ -12,7 +12,7 @@ type: 'ai-organized'
 
 > **核心背景**：花 21 块钱买了根 `XUNYOU迅优` 4G 随身 Wi-Fi，从出厂 Android `4.4.4`（`UFI103S_V02_XY_YKM_DE_230327`，基带 `UFI103_CT 20220801`，SK Hynix `H4G2a` `512 MB RAM + 4 GB eMMC`）刷成 `Debian GNU/Linux 12 (bookworm)`（内核 `6.4.0-rc4-jsbsbxjxh66-compile+` `aarch64`）。宿主机是双系统 Ubuntu（`/` `/dev/nvme0n1p4` `98G` 当时剩 `9.6G–13.4G`，同机配着 ESP32 规则 `/etc/udev/rules.d/99-esp32.rules`；隔壁 Windows `/dev/nvme0n1p3` `840G` 剩 `335G`）。
 >
-> **本文结构**：一、是什么 → 二、买来目的是什么、能做什么 → 三、怎么做（刷之前的准备与把关）→ 四、这个过程中怎么做的 → 五、最后刷完（验收、收尾与照抄清单）→ 六、过程中和刷完可能出现的问题（Q1–Q8）→ 七、命令速查 → 八、一句话总结。
+> **本文结构**：一、是什么 → 二、买来目的是什么、能做什么 → 三、怎么做（刷之前的准备与把关）→ 四、这个过程中怎么做的 → 五、最后刷完（验收、收尾与照抄清单）→ 六、过程中和刷完可能出现的问题（Q1–Q9）→ 七、命令速查 → 八、一句话总结。
 
 ## 💡 速览
 
@@ -313,7 +313,21 @@ export EDL="$HOME/workspace/ufi103s-debian/tools/edl-run"
 | `2026-11-28 14:50:37` | `有线连接 2`（`enx1e85c0871748`） | 昨天刚刷完这根 21 块棒子后实际接通的接口；已保留全部防断网规矩并重命名为唯一的 **`有线连接 1`** |
 | `2026-11-29 11:20` 左右 | `有线连接 3`（`enx0e599f0371f1`） | 因为 Q6 里提到昨晚直接写 `host_addr` 被 ConfigFS 拒写报 `I/O error`，今早重新上电后棒子又随机编出新 MAC，Ubuntu 才自动新建了 3 号连接；正是靠这条线索追出 `gc -d` + 软链解绑写入根因，修好后已删除 |
 
-### Q8 以后插真实 SIM 卡上网还有哪些常见踩坑？
+### Q8 “自动连”是指自动连 SSH 还是自动走棒子上网？所谓改网卡与防抢网，说白了到底动了多少代码？
+
+把电脑里的网路拆成**两条完全不相干的线**，立刻就能明白：
+1. **外网大门线（家里的 Wi-Fi `wlp3s0`）**：管你刷网页、看视频、推 GitHub。它一直正常开着，几乎没碰过。
+2. **桌面小对讲线（棒子插上 USB 后与电脑连通的 `有线连接 1`）**：**唯一用途就是让电脑找到桌面上这根 `192.168.68.1`，好让你用 SSH 登进去敲命令。**
+
+所以前文说的几个动作，对应到大白话其实就是：
+- **“自动连”指的是自动接通这条 SSH 小对讲线，绝不是让电脑改走棒子上百度**：目前设的是 `connection.autoconnect: yes`，意思是棒子插上几秒后对讲通道就自动通了，你可以直接 `ssh 192.168.68.1`；只要 `ipv4/ipv6.never-default` 和 `ignore-auto-dns` 都是 `yes`，外网流量照样走家里 Wi-Fi。至于手动连/断的权限，实机查 `connection.permissions: --`、`org.freedesktop.NetworkManager.network-control: yes`、`settings.modify.system: yes`，普通桌面账号不需要 `sudo` 就能随时 `nmcli device connect/disconnect enx1e85c0871748` 或改回 `autoconnect no`。
+- **说白了全部改动就十来行，两处各自做了什么**：
+  1. **棒子里面改了十来行开机脚本**（`/usr/sbin/linux-usb-gadget`）：加了 `gc -d` 解锁、摘挂软链和写入固定 MAC，让棒子每次重启都用同一名字报到。
+  2. **宿主机没有自己手写任何新代码文件**：只是敲了一条系统命令 `nmcli` 拨好开关（自动接通 = 开、默认网关 = 关、自动 DNS = 关），Ubuntu 桌面网络管理器自己把结果持久化在自带的 Netplan 托管配置 `/etc/netplan/90-NM-2c2b5fb2-9ee5-3a54-b457-5123df01f97f.yaml`（`-rw-------`）里。
+
+> 一句话记法：**“自动连”只是自动把你和棒子之间的 SSH 对讲通道接通，刷网页的外网始终老实走你的 Wi-Fi；全部改动说白了就是棒子里多写十来行锁死名字的代码，加电脑上一条拨好防抢网开关的系统命令。**
+
+### Q9 以后插真实 SIM 卡上网还有哪些常见踩坑？
 
 - **断电插卡再上电**：手机 SIM 卡座不支持热插拔，务必先拔棒子、装好卡再供电。
 - **不要抢占端口与重复拨号**：不要在 `NetworkManager` 自动拨号期间反复手工运行 `nmcli connection up modem`，也不要让 VoCat 与 `ModemManager` 同时读写 `/dev/wwan0qmi0` / `/dev/wwan0at0`。
