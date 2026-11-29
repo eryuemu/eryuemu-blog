@@ -2,7 +2,7 @@
 title: '给21块钱的随身WiFi刷 Debian 12:最小最便宜的linux迷你电脑'
 description: '花 21 块钱淘了一根迅优 XUNYOU 4G 随身 Wi-Fi（安卓读作 UFI103S_V02_XY_YKM_DE_230327，PCB 背面丝印 UFI103S_V03），按“是什么 → 买来目的是什么、能做什么 → 怎么做（准备与把关） → 这个过程中怎么做的 → 最后刷完 → 过程中和刷完可能出现的问题”完整记录：先看硬件实物，说清为什么要花 21 块把它刷成最小最便宜的 ARM64 Linux 迷你主机及适用场景；再做 LBA 对齐、PhoneFeatures.odex GPIO 0–3 保卡槽把关、只拉黑 qcserial 保住 ESP32 串口与 8.76 GiB 空间测算；接着完成 adb 抓 20 份快照、9008 备份 4G 全盘与 19 分区、借 Windows NTFS 离线组包并用 debugfs 审计、全盘写盘与整盘 cmp 回读；最后用板载 eSIM 无卡测通基带锁回实体卡槽、清理只留 Linux 本地备份，并解决“一插上棒子就断网咋回事”（固定棒子 linux-usb-gadget MAC 并补全宿主机 IPv4/IPv6 防抢网关与 DNS）。'
 pubDate: '2026-11-28T14:59:44+08:00'
-updatedDate: '2026-11-29T12:12:40+08:00'
+updatedDate: '2026-11-29T12:24:37+08:00'
 heroImage: '../../assets/ufi103s-teardown-pcb-v03-edl-button.jpg'
 category: '开发'
 type: 'ai-organized'
@@ -12,7 +12,7 @@ type: 'ai-organized'
 
 > **核心背景**：花 21 块钱买了根 `XUNYOU迅优` 4G 随身 Wi-Fi，从出厂 Android `4.4.4`（`UFI103S_V02_XY_YKM_DE_230327`，基带 `UFI103_CT 20220801`，SK Hynix `H4G2a` `512 MB RAM + 4 GB eMMC`）刷成 `Debian GNU/Linux 12 (bookworm)`（内核 `6.4.0-rc4-jsbsbxjxh66-compile+` `aarch64`）。宿主机是双系统 Ubuntu（`/` `/dev/nvme0n1p4` `98G` 当时剩 `9.6G–13.4G`，同机配着 ESP32 规则 `/etc/udev/rules.d/99-esp32.rules`；隔壁 Windows `/dev/nvme0n1p3` `840G` 剩 `335G`）。
 >
-> **本文结构**：一、是什么 → 二、买来目的是什么、能做什么 → 三、怎么做（刷之前的准备与把关）→ 四、这个过程中怎么做的 → 五、最后刷完（验收、收尾与照抄清单）→ 六、过程中和刷完可能出现的问题（Q1–Q9）→ 七、命令速查 → 八、一句话总结。
+> **本文结构**：一、是什么 → 二、买来目的是什么、能做什么 → 三、怎么做（刷之前的准备与把关）→ 四、这个过程中怎么做的 → 五、最后刷完（验收、收尾与照抄清单）→ 六、过程中和刷完可能出现的问题（Q1–Q10）→ 七、命令速查 → 八、一句话总结。
 
 ## 💡 速览
 
@@ -327,7 +327,24 @@ export EDL="$HOME/workspace/ufi103s-debian/tools/edl-run"
 
 > 一句话记法：**“自动连”只是自动把你和棒子之间的 SSH 对讲通道接通，刷网页的外网始终老实走你的 Wi-Fi；全部改动说白了就是棒子里多写十来行锁死名字的代码，加电脑上一条拨好防抢网开关的系统命令。**
 
-### Q9 以后插真实 SIM 卡上网还有哪些常见踩坑？
+### Q9 宿主机防抢网只靠哪几个开关？会不会误伤手机、ESP32 或另外两根同款棒子？
+
+1. **本机真正起防抢网作用的就 4 个开关 + 1 个固定绑定**（并已做手工拔插验证：`12:18:33` 拔下、`12:19:07` 重插后仍直接接入 `有线连接 1`，`ping 192.168.68.1` 平均 `0.726 ms` 零丢包，未新建连接）：
+   - **4 个防抢网核心开关**：`ipv4.never-default=yes`（保默认出口留在 Wi-Fi，最关键）、`ipv4.ignore-auto-dns=yes`（拒收棒子 DNS，第二关键）、`ipv6.never-default=yes`、`ipv6.ignore-auto-dns=yes`；
+   - **1 个专属匹配条件**：`connection.interface-name=enx1e85c0871748`（`enx...` 直接由棒子固定好的 MAC 生成，只管这一根）。
+
+2. **会不会误伤电脑上的其他设备？**
+   - **`有线连接 1` 的防抢网配置零误伤**：只命中 MAC `1e:85:c0:87:17:48` 这根棒子；笔记本原生网口 `enp2s0`、手机 USB 共享网络、Type-C 有线扩展坞网卡或别的棒子都不会命中它。
+   - **刷机留下的两条规则分工清楚**：
+     - `/etc/udev/rules.d/51-edl.rules` 只匹配 `05c6:9008` 等 6 个下载/内存调试 USB VID:PID，与原有 `/etc/udev/rules.d/99-esp32.rules`（`303a`）完全错开；
+     - `/etc/modprobe.d/blacklist-qcserial.conf`（`blacklist qcserial`）是唯一一条按内核驱动生效的全局黑名单。它不挡 ESP32 `cdc_acm`、CH340 / CP210x / FTDI 串口、手机 ADB 或这根 Debian 棒子（走 `rndis_host`），**只会拦住同样依赖 Linux `qcserial` 串口驱动的旧式高通 / Sierra 蜂窝模组**。刷机完确认短期内不再进 9008，可直接在自己终端运行清理命令移除这两条规则（后续给其余棒子刷机时再临时按第 7 章 `# 1` 补回即可）。
+
+3. **如果手头有 3 根同款棒子，以后刷第 2、第 3 根怎么处理才不冲突？**
+   - **原机备份一机一档**：每根棒子必须独立走一次 9008 备份得到各自的 `bak-<15位IMEI>` 目录，绝不能把第 1 根的 `fsc`/`fsg`/`modemst1`/`modemst2`/`persist` 写入第 2、第 3 根；
+   - **每根固定互不相同的本地单播 MAC**：第 1 根已经用了 `host_addr=1e:85:c0:87:17:48`，第 2、第 3 根刷完各自在 `/usr/sbin/linux-usb-gadget` 里递增末字节设为互不重复的单播 MAC（例如 `1e:85:c0:87:17:4a`、`1e:85:c0:87:17:4c`，保持首字节 `1e` 为本地管理单播即可），这样多根同时插电脑也不会 MAC 撞车；
+   - **宿主机按新网卡名各配一次**：第 2、第 3 根上线后分别对应各自的 `enx<MAC>`，按第 7 章 `# 6` 给它各自加上那 4 个防抢网开关即可。
+
+### Q10 以后插真实 SIM 卡上网还有哪些常见踩坑？
 
 - **断电插卡再上电**：手机 SIM 卡座不支持热插拔，务必先拔棒子、装好卡再供电。
 - **不要抢占端口与重复拨号**：不要在 `NetworkManager` 自动拨号期间反复手工运行 `nmcli connection up modem`，也不要让 VoCat 与 `ModemManager` 同时读写 `/dev/wwan0qmi0` / `/dev/wwan0at0`。
@@ -381,6 +398,11 @@ nmcli device disconnect enx1e85c0871748
 # 7. 复验本地原厂备份校验和
 (cd ~/workspace/ufi103s-debian/backup/android-live && sha256sum -c SHA256SUMS)
 (cd ~/workspace/ufi103s-debian/backup/edl-raw/bak-862144066308795 && sha256sum -c SHA256SUMS)
+
+# 8. 确认短期不再进 9008 后，卸载宿主机刷机规则并恢复 qcserial 驱动（以后刷其他同款棒子可随时再按 #1 装回）
+sudo rm -f /etc/udev/rules.d/51-edl.rules /etc/modprobe.d/blacklist-qcserial.conf
+sudo modprobe qcserial
+sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=usb
 ```
 
 ---
