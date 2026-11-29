@@ -2,6 +2,7 @@
 title: '给21块钱的随身WiFi刷 Debian 12:最小最便宜的linux迷你电脑'
 description: '花 21 块钱淘了一根迅优 XUNYOU 4G 随身 Wi-Fi（安卓读作 UFI103S_V02_XY_YKM_DE_230327，PCB 背面丝印 UFI103S_V03），按“是什么 → 买来目的是什么、能做什么 → 怎么做（准备与把关） → 这个过程中怎么做的 → 最后刷完 → 过程中和刷完可能出现的问题”完整记录：先看硬件实物，说清为什么要花 21 块把它刷成最小最便宜的 ARM64 Linux 迷你主机及适用场景；再做 LBA 对齐、PhoneFeatures.odex GPIO 0–3 保卡槽把关、只拉黑 qcserial 保住 ESP32 串口与 8.76 GiB 空间测算；接着完成 adb 抓 20 份快照、9008 备份 4G 全盘与 19 分区、借 Windows NTFS 离线组包并用 debugfs 审计、全盘写盘与整盘 cmp 回读；最后用板载 eSIM 无卡测通基带锁回实体卡槽、清理只留 Linux 本地备份，并解决“一插上棒子就断网咋回事”（固定棒子 linux-usb-gadget MAC 并补全宿主机 IPv4/IPv6 防抢网关与 DNS）。'
 pubDate: '2026-11-28T14:59:44+08:00'
+updatedDate: '2026-11-29T11:48:57+08:00'
 heroImage: '../../assets/ufi103s-teardown-pcb-v03-edl-button.jpg'
 category: '开发'
 type: 'ai-organized'
@@ -11,7 +12,7 @@ type: 'ai-organized'
 
 > **核心背景**：花 21 块钱买了根 `XUNYOU迅优` 4G 随身 Wi-Fi，从出厂 Android `4.4.4`（`UFI103S_V02_XY_YKM_DE_230327`，基带 `UFI103_CT 20220801`，SK Hynix `H4G2a` `512 MB RAM + 4 GB eMMC`）刷成 `Debian GNU/Linux 12 (bookworm)`（内核 `6.4.0-rc4-jsbsbxjxh66-compile+` `aarch64`）。宿主机是双系统 Ubuntu（`/` `/dev/nvme0n1p4` `98G` 当时剩 `9.6G–13.4G`，同机配着 ESP32 规则 `/etc/udev/rules.d/99-esp32.rules`；隔壁 Windows `/dev/nvme0n1p3` `840G` 剩 `335G`）。
 >
-> **本文结构**：一、是什么 → 二、买来目的是什么、能做什么 → 三、怎么做（刷之前的准备与把关）→ 四、这个过程中怎么做的 → 五、最后刷完（验收、收尾与照抄清单）→ 六、过程中和刷完可能出现的问题（Q1–Q7）→ 七、命令速查 → 八、一句话总结。
+> **本文结构**：一、是什么 → 二、买来目的是什么、能做什么 → 三、怎么做（刷之前的准备与把关）→ 四、这个过程中怎么做的 → 五、最后刷完（验收、收尾与照抄清单）→ 六、过程中和刷完可能出现的问题（Q1–Q8）→ 七、命令速查 → 八、一句话总结。
 
 ## 💡 速览
 
@@ -269,32 +270,50 @@ export EDL="$HOME/workspace/ufi103s-debian/tools/edl-run"
 
 这是这轮最容易踩、而且**“只改宿主机还治标不治本”**的一个坑。
 
-**1. 一插上就断网的直接原因**
+**0. 先用大白话讲清“一插上就断网、一重启又复发”是怎么回事（不讲术语版）**
+把电脑想成一个人平时出门上网：家里无线 Wi-Fi 是原本畅通的大门。把这根随身 Wi-Fi 插进电脑 USB 口后，电脑并不觉得它是个“小电脑”，而是把它认成**一根插上来的有线宽带网线**，并且棒子一通电就会主动喊“以后上网和问路都跟我走”。电脑有个死规矩：**永远觉得网线比无线 Wi-Fi 更靠谱、更优先**，于是立刻丢掉原本通畅的无线大门改走棒子——可偏偏棒子里没插手机卡、自己连不上外面，电脑一头扎进空网线死胡同，表现出来就是**一插上去立刻断网**。
+
+为什么后来只改电脑设置一次还不够？因为相当于在电脑门房记了一笔“拦住叫‘张三’的这根线”，但棒子之前没锁死名字，**每次断电重启都会随手编一个新名字**（昨天叫“张三”，今早重启换叫“李四”）。电脑看见陌生人“李四”不在拦截纸条上，就又带着全部流量走回死胡同；直到让棒子每次开机前先摘下临时挂上的锁、写死同一个名字再开门，才算真正治断根。
+
+> 一句话记法：**电脑死认网线比 Wi-Fi 优先，插棒子等于接进一根没通宽带的空网线；而棒子之前每次重启还换新名字，让电脑以前记的拉黑纸条全白写。**
+
+**1. 一插上就断网的技术原因**
 棒子内部 `usb0` 配了 `NetworkManager` `shared` 模式（`192.168.68.1/24`），宿主机插上 USB RNDIS 网卡后，会通过 DHCP 拿到 IP、默认网关和 DNS。Ubuntu 桌面给有线以太网分配的路由跃点远低于无线网卡（宿主机 `wlp3s0` 默认路由 metric 为 `20600`），于是系统把全局默认出口和 DNS 一起切去了当时并没有 SIM 卡流量的 `192.168.68.1`，电脑当场断网。
 
-**2. 核查此前“只改宿主机”发现的三处隐患（实际只改了一半）**
-之前让另一个助手对宿主机做了配置，但把棒子接回来实机核查 Netplan（`/etc/netplan/90-NM-*.yaml`）与系统服务后，发现了三个问题：
-- `有线连接 1`（`enx46275ffdee5e`，写入时间 `2026-08-28 23:28:04`）其实是更早以前的旧网卡，当前这根棒子对应的是 `有线连接 2`（`enx1e85c0871748`）；
-- 当时把 `有线连接 2` 设成了 `autoconnect = false`，插上并未真正激活测试，而且配置里只有 `ipv4.never-default` / `ipv4.ignore-auto-dns`，没有把 IPv6 也加上隔离；
-- **最核心的漏网在棒子端**：查看棒子 `/usr/sbin/linux-usb-gadget`，它调 `gc -a rndis` 创建 ConfigFS gadget 时根本没有写入 `host_addr` 和 `dev_addr`。实测刷完第一次开机时宿主机看到的是 `enxc64d3af71401`，重启后变成了 `enx1e85c0871748`——这意味着**如果不改棒子端，下次只要把棒子断电重插一次，它又会随机冒出一个新 MAC，Ubuntu 立刻新建 `有线连接 3` 重新抢走网关并断网**。
+**2. 核查此前“只改宿主机”以及第一次修棒子发现的三层问题**
+之前让另一个助手对宿主机做了配置，实机核查 Netplan（`/etc/netplan/90-NM-*.yaml`）与冷重启日志后，发现了三个问题：
+- 宿主机原本留有一个更早的 `有线连接 1`（`enx46275ffdee5e`，写入时间 `2026-08-28 23:28:04`），当前这根棒子当时落在 `有线连接 2`（`enx1e85c0871748`）上，而且被设成 `autoconnect = no`、也漏了 IPv6 隔离；
+- **最核心的漏网在棒子端未固定 MAC**：棒子 `/usr/sbin/linux-usb-gadget` 调 `gc -a rndis` 时没写 `host_addr` / `dev_addr`，每次重启都会分配新 MAC（开机过 `enxc64d3af71401`、`enx1e85c0871748`，隔天重启又冒出 `enx0e599f0371f1` `有线连接 3` 重新抢网）；
+- **更隐蔽的 ConfigFS 写入时机坑**：就算往 `/usr/sbin/linux-usb-gadget` 里补了 `echo "1e:85:c0:87:17:48" > "$f/host_addr"`，如果直接写在 `gc -a rndis` 后面，重启后 `journalctl -b -u linux-adbd-utils` 会连续报错 **`I/O error`**。用独立测试目录实测确认原因：`gc -a rndis` 内部会立刻调用 `usbg_enable_gadget` 绑定 UDC 并建立 `configs/c1.1/rndis.1` 软链，只要该软链存在，Linux 内核 ConfigFS（`f_rndis`）就会因 `opts->refcnt > 0` 拒绝修改 `host_addr` / `dev_addr`（`-EBUSY`，`dash` 打印成 `I/O error`）。
 
-**3. 双端彻底修法与重启实测**
-把棒子端与宿主机端两边一起补全（笔记本原生有线口 `netplan-enp2s0` 保持未动）：
+**3. 双端彻底修法、合并清理为“有线连接 1”与冷重启实测**
+把棒子端软链时机修好，并把宿主机陈旧的 `有线连接 1` 和临时随机冒出的 `有线连接 3` 删掉，把真正对应本棒子的 `有线连接 2` 重命名为唯一入口 **`有线连接 1`**（笔记本原生有线口 `netplan-enp2s0` 保持未动）：
 
 | 端侧 / 对象 | 位置 / 接口 | 最终配置 |
 | --- | --- | --- |
-| 棒子端 USB Gadget | `/usr/sbin/linux-usb-gadget` | 在 `gc -a rndis` 与 `gc -e` 之间固定写入 `host_addr=1e:85:c0:87:17:48`、`dev_addr=6a:69:1b:1b:3a:ed` |
-| 宿主机 `有线连接 1` | `enx46275ffdee5e` | `autoconnect=yes`，`ipv4/ipv6.never-default=yes`，`ipv4/ipv6.ignore-auto-dns=yes` |
-| 宿主机 `有线连接 2`（本棒子） | `enx1e85c0871748` | `autoconnect=yes`，`ipv4/ipv6.never-default=yes`，`ipv4/ipv6.ignore-auto-dns=yes` |
+| 棒子端 USB Gadget | `/usr/sbin/linux-usb-gadget` | `gc -a rndis` 后先执行 `gc -d` 解绑 UDC，临时删除 `configs/*/rndis.*` 软链，用 `printf` 写入 `host_addr=1e:85:c0:87:17:48`、`dev_addr=6a:69:1b:1b:3a:ed` 后再重新 `ln -s` 挂回，最后随 `gc -e` 启用 |
+| 宿主机 USB 连接 | `有线连接 1`（`enx1e85c0871748`，原 `有线连接 2` 重命名；旧 `有线连接 1` 与临时 `有线连接 3` 已删） | `autoconnect=yes`（`priority=0`），`ipv4/ipv6.never-default=yes`，`ipv4/ipv6.ignore-auto-dns=yes` |
 
-改完直接执行 `reboot` 重启棒子做插拔级实测：
-- **不新建连接**：`enx1e85c0871748` 自动复原，MAC 固定为 `1e:85:c0:87:17:48`，`有线连接 2` 自动激活拿到 `192.168.68.76/24`（无 `有线连接 3`）；
-- **不断外网与 DNS**：`ip route` 默认出口留在 `default via 192.168.1.1 dev wlp3s0 proto dhcp src 192.168.1.5 metric 20600`，`192.168.68.0/24` 仅走直连子网路由；`resolvectl status` 中 `wlp3s0` 为 `Default Route: yes`，`enx1e85c0871748` 为 `Default Route: no`；绕开本机代理直连 `curl -fsSIL --max-time 5 https://www.baidu.com` 返回 `HTTP/1.1 200 OK`；
-- **SSH 照通**：`ping 192.168.68.1` 平均延迟 `0.772 ms`（0% 丢包），`192.168.68.1:22` 自动连通。
+改完直接执行 `adb shell reboot` 做冷重启实测：
+- **日志无报错且一次性固定 MAC**：棒子 `journalctl -b -u linux-adbd-utils` 零 `I/O error`；宿主机内核 `rndis_host` 一次性以 `1e:85:c0:87:17:48`（`enx1e85c0871748`）枚举上线，未新建 `有线连接 2` 或 `有线连接 3`，`有线连接 1` 自动激活拿到 `192.168.68.76/24`；
+- **不断外网与 DNS**：`ip route` 默认出口留在 `default via 192.168.1.1 dev wlp3s0 proto dhcp src 192.168.1.5 metric 20600`，`192.168.68.0/24` 仅走直连子网路由；`resolvectl status` 中 `wlp3s0` 为 `Default Route: yes`，`enx1e85c0871748` 为 `Default Route: no`；`curl -fsSIL --max-time 6 https://www.baidu.com` 返回 `HTTP/1.1 200 OK`；
+- **SSH 照通**：`ping 192.168.68.1` 平均延迟 `0.569 ms`（0% 丢包），`192.168.68.1:22` 自动连通。
 
-**副作用要写清楚**：以后一旦插上真实 SIM 卡、而且**确实想让电脑通过 USB 共享走棒子的 4G 流量上网**，必须把 `有线连接 2` 的 `ipv4.never-default` 改回 `no`（按需放开 DNS），否则电脑只会把它当纯内网 SSH 网卡使用，不会将外网流量转进去；如果想恢复成平时插着不自动连、用前手动开关，改 `autoconnect no` 再用 `nmcli device connect/disconnect enx1e85c0871748` 即可。
+**副作用要写清楚**：以后一旦插上真实 SIM 卡、而且**确实想让电脑通过 USB 共享走棒子的 4G 流量上网**，必须把 `有线连接 1` 的 `ipv4.never-default` 改回 `no`（按需放开 DNS），否则电脑只会把它当纯内网 SSH 网卡使用，不会将外网流量转进去；如果想恢复成平时插着不自动连、用前手动开关，改 `autoconnect no` 再用 `nmcli device connect/disconnect enx1e85c0871748` 即可。
 
-### Q7 以后插真实 SIM 卡上网还有哪些常见踩坑？
+### Q7 之前的“有线连接 1”和“有线连接 2”是同一根棒子吗？今早插上怎么变成“有线连接 3”了？
+
+先对齐名称：Ubuntu 的无线 Wi-Fi 列表里一直没有这两个名字（无线侧只有日常连接的路由和热点），对话里随口说到的“1 / 2 / 3”指的都是电脑系统里的 **有线连接 1 / 2 / 3**——原因是棒子插进 USB 口后伪装成了有线网口。
+
+按宿主机留下的系统时间戳与日志时间线核对，**最早的旧“有线连接 1”不是这根 21 块钱的棒子；但“有线连接 2”和今早冒出来的“有线连接 3”确实都是同一根新棒子自己换名字分出来的**：
+
+| 时间点 | 电脑里的连接名与网卡 | 真实来源与处理去向 |
+| --- | --- | --- |
+| `2026-08-28 23:28:04` | 旧 `有线连接 1`（`enx46275ffdee5e`） | 电脑刚装完系统一周时的历史连接，比 `11 月 26 日` 买到这根 21 块棒子早了 3 个月（8 月日志已滚清，无法反查当年具体设备，但不是本次棒子）；仅在昨夜被改过配置、从未真实接通，已删除 |
+| `2026-11-28 14:50:37` | `有线连接 2`（`enx1e85c0871748`） | 昨天刚刷完这根 21 块棒子后实际接通的接口；已保留全部防断网规矩并重命名为唯一的 **`有线连接 1`** |
+| `2026-11-29 11:20` 左右 | `有线连接 3`（`enx0e599f0371f1`） | 因为 Q6 里提到昨晚直接写 `host_addr` 被 ConfigFS 拒写报 `I/O error`，今早重新上电后棒子又随机编出新 MAC，Ubuntu 才自动新建了 3 号连接；正是靠这条线索追出 `gc -d` + 软链解绑写入根因，修好后已删除 |
+
+### Q8 以后插真实 SIM 卡上网还有哪些常见踩坑？
 
 - **断电插卡再上电**：手机 SIM 卡座不支持热插拔，务必先拔棒子、装好卡再供电。
 - **不要抢占端口与重复拨号**：不要在 `NetworkManager` 自动拨号期间反复手工运行 `nmcli connection up modem`，也不要让 VoCat 与 `ModemManager` 同时读写 `/dev/wwan0qmi0` / `/dev/wwan0at0`。
@@ -326,16 +345,22 @@ qmicli -d /dev/wwan0qmi0 -p --uim-get-card-status
 SIM_ENABLED=sim:sel /usr/sbin/openstick-sim-changer.sh
 ufi103s-modem-test && mmcli -m any
 
-# 5. 棒子内固定 RNDIS host_addr/dev_addr（写入 /usr/sbin/linux-usb-gadget 中 gc -a rndis 与 gc -e 之间）
-for f in "$CONFIGFS"/functions/rndis.*; do
-    if [ -d "$f" ]; then
-        echo "1e:85:c0:87:17:48" > "$f/host_addr"
-        echo "6a:69:1b:1b:3a:ed" > "$f/dev_addr"
-    fi
+# 5. 棒子内固定 RNDIS host_addr/dev_addr（写入 /usr/sbin/linux-usb-gadget：gc -a rndis 后先 gc -d、临时解绑软链写入再重新建链）
+gc -a rndis
+gc -d >/dev/null 2>&1 || true
+for c in "$CONFIGFS"/configs/*/rndis.*; do
+    [ -L "$c" ] || continue
+    f=$(readlink -f "$c")
+    cfg=$(dirname "$c")
+    name=$(basename "$c")
+    rm -f "$c"
+    printf "1e:85:c0:87:17:48" > "$f/host_addr"
+    printf "6a:69:1b:1b:3a:ed" > "$f/dev_addr"
+    ln -s "$f" "$cfg/$name"
 done
 
-# 6. 宿主机设置 USB 网卡不抢默认网关/DNS（若要改手动可把 autoconnect 设为 no）
-nmcli connection modify "有线连接 2" connection.autoconnect yes ipv4.never-default yes ipv4.ignore-auto-dns yes ipv6.never-default yes ipv6.ignore-auto-dns yes
+# 6. 宿主机删除陈旧连接后把本棒子命名并设为“有线连接 1”，开启 IPv4/IPv6 防抢网关/DNS
+nmcli connection modify "有线连接 1" connection.autoconnect yes ipv4.never-default yes ipv4.ignore-auto-dns yes ipv6.never-default yes ipv6.ignore-auto-dns yes
 nmcli device connect enx1e85c0871748
 nmcli device disconnect enx1e85c0871748
 
