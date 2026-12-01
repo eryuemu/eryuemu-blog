@@ -1,8 +1,8 @@
 ---
 title: '给21块钱的随身WiFi刷 Debian 12:最小最便宜的linux迷你电脑'
-description: '花 21 块钱淘了一根迅优 XUNYOU 4G 随身 Wi-Fi（安卓读作 UFI103S_V02_XY_YKM_DE_230327，PCB 背面丝印 UFI103S_V03），按“是什么 → 买来目的是什么、能做什么 → 怎么做（准备与把关） → 这个过程中怎么做的 → 最后刷完 → 过程中和刷完可能出现的问题”完整记录：先看硬件实物，说清为什么要花 21 块把它刷成最小最便宜的 ARM64 Linux 迷你主机及适用场景；再做 LBA 对齐、PhoneFeatures.odex GPIO 0–3 保卡槽把关、只拉黑 qcserial 保住 ESP32 串口与 8.76 GiB 空间测算；接着完成 adb 抓 20 份快照、9008 备份 4G 全盘与 19 分区、借 Windows NTFS 离线组包并用 debugfs 审计、全盘写盘与整盘 cmp 回读；最后用板载 eSIM 无卡测通基带锁回实体卡槽、清理只留 Linux 本地备份，并解决“一插上棒子就断网咋回事”（固定棒子 linux-usb-gadget MAC 并补全宿主机 IPv4/IPv6 防抢网关与 DNS）。'
+description: '花 21 块钱淘了一根迅优 XUNYOU 4G 随身 Wi-Fi（安卓读作 UFI103S_V02_XY_YKM_DE_230327，PCB 背面丝印 UFI103S_V03），按“是什么 → 买来目的是什么、能做什么 → 怎么做（准备与把关） → 这个过程中怎么做的 → 最后刷完 → 过程中和刷完可能出现的问题”完整记录：先看硬件实物，说清为什么要花 21 块把它刷成最小最便宜的 ARM64 Linux 迷你主机及适用场景；再做 LBA 对齐、PhoneFeatures.odex GPIO 0–3 保卡槽把关、只拉黑 qcserial 保住 ESP32 串口与 8.76 GiB 空间测算；接着完成 adb 抓 20 份快照、9008 备份 4G 全盘与 19 分区、借 Windows NTFS 离线组包并用 debugfs 审计、全盘写盘与整盘 cmp 回读；最后用板载 eSIM 无卡测通基带锁回实体卡槽、清理只留 Linux 本地备份，解决“一插上棒子就断网咋回事”（固定棒子 linux-usb-gadget MAC 并补全宿主机 IPv4/IPv6 防抢网关与 DNS），并补充无卡停热点连宿舍 2.4G Wi-Fi 联网与实测，以及 Ubuntu“USB 以太网”开关含义、防抢网验证和 USB/Wi-Fi 两条 SSH 链路区别。'
 pubDate: '2026-11-28T14:59:44+08:00'
-updatedDate: '2026-11-29T12:26:37+08:00'
+updatedDate: '2026-12-01T23:20:35+08:00'
 heroImage: '../../assets/ufi103s-teardown-pcb-v03-edl-button.jpg'
 category: '开发'
 type: 'ai-organized'
@@ -12,7 +12,7 @@ type: 'ai-organized'
 
 > **核心背景**：花 21 块钱买了根 `XUNYOU迅优` 4G 随身 Wi-Fi，从出厂 Android `4.4.4`（`UFI103S_V02_XY_YKM_DE_230327`，基带 `UFI103_CT 20220801`，SK Hynix `H4G2a` `512 MB RAM + 4 GB eMMC`）刷成 `Debian GNU/Linux 12 (bookworm)`（内核 `6.4.0-rc4-jsbsbxjxh66-compile+` `aarch64`）。宿主机是双系统 Ubuntu（`/` `/dev/nvme0n1p4` `98G` 当时剩 `9.6G–13.4G`，同机配着 ESP32 规则 `/etc/udev/rules.d/99-esp32.rules`；隔壁 Windows `/dev/nvme0n1p3` `840G` 剩 `335G`）。
 >
-> **本文结构**：一、是什么 → 二、买来目的是什么、能做什么 → 三、怎么做（刷之前的准备与把关）→ 四、这个过程中怎么做的 → 五、最后刷完（验收、收尾与照抄清单）→ 六、过程中和刷完可能出现的问题（Q1–Q10）→ 七、命令速查 → 八、一句话总结。
+> **本文结构**：一、是什么 → 二、买来目的是什么、能做什么 → 三、怎么做（刷之前的准备与把关）→ 四、这个过程中怎么做的 → 五、最后刷完（验收、收尾与照抄清单）→ 六、过程中和刷完可能出现的问题（Q1–Q13）→ 七、命令速查 → 八、一句话总结。
 
 ## 💡 速览
 
@@ -22,7 +22,7 @@ type: 'ai-organized'
 | 买来能做什么 | 最小最便宜的 64 位 ARM Linux 迷你主机：免屏幕插电即通 SSH（`192.168.68.1:22`），自带 Wi-Fi、4G 基带、`2.3G` 可用盘，可当便携 Linux 终端、轻量定时脚本机、4G CPE 或备用短信接收网关 |
 | 怎么做（准备） | 核对原机 LBA、反汇编 `PhoneFeatures.odex` 保住 SIM 卡槽 GPIO、只拉黑 `qcserial` 保 ESP32、借 Windows 凑 `8.76 GiB` 空间 |
 | 过程与最后刷完 | `adb` 抓 20 份快照 → 拆壳按 9008 备全盘 → `debugfs` 审计 `rootfs` → 9008 写回 `cmp` 通过 → 无卡测通基带锁实体卡槽 → 收尾留 `4.0G` 本地备份 |
-| 可能出现的问题 | 9008 不亮灯正常；“8G”是双倍组包回读空间非下载体积；固定棒子 `linux-usb-gadget` MAC + 宿主机防抢网关/DNS，解决一插上就断网 |
+| 可能出现的问题 | 9008 不亮灯正常；“8G”是双倍组包回读空间非下载体积；固定棒子 `linux-usb-gadget` MAC + 宿主机防抢网关/DNS 防断网；无卡停热点改连 2.4G Wi-Fi（`wcn36xx` 不认 5G）及 USB/Wi-Fi 两条 SSH 入口差异 |
 
 ---
 
@@ -226,6 +226,7 @@ export EDL="$HOME/workspace/ufi103s-debian/tools/edl-run"
 5. **写盘、回填校准并整盘 `cmp`**：带 `--yes --reset` 写盘与整盘回读校验后重启。
 6. **无卡先测基带再锁实体卡槽**：用 `SIM_ENABLED=sim:sel2` 跑 `qmicli` 与 `mmcli`，再用 `SIM_ENABLED=sim:sel` 锁回实体卡槽，等十余秒确认 `Modem/0` 上线。
 7. **防断网与清场**：固定棒子 RNDIS `host_addr`/`dev_addr` 并给宿主机设置不抢默认网关与 DNS（见 Q6），清掉临时工作目录与缓存并停掉 `adb` 守护进程，留好 `backup/`。
+8. **无卡让棒子自己连 2.4G Wi-Fi（按需）**：若暂不插 SIM 卡又想让棒子独立联网（含插充电头挂机），先取消 `WIFI` 热点自启并停掉热点，再连宿舍或路由器的 2.4G Wi-Fi（见 Q10）。
 
 ---
 
@@ -345,7 +346,68 @@ export EDL="$HOME/workspace/ufi103s-debian/tools/edl-run"
    - **每根固定互不相同的本地单播 MAC**：第 1 根已经用了 `host_addr=1e:85:c0:87:17:48`，第 2、第 3 根刷完各自在 `/usr/sbin/linux-usb-gadget` 里递增末字节设为互不重复的单播 MAC（例如 `1e:85:c0:87:17:4a`、`1e:85:c0:87:17:4c`，保持首字节 `1e` 为本地管理单播即可），这样多根同时插电脑也不会 MAC 撞车；
    - **宿主机按新网卡名各配一次**：第 2、第 3 根上线后分别对应各自的 `enx<MAC>`，按第 7 章 `# 6` 给它各自加上那 4 个防抢网开关即可。
 
-### Q10 以后插真实 SIM 卡上网还有哪些常见踩坑？
+### Q10 没插 SIM 卡，怎么让棒子自己连宿舍 Wi-Fi 上网？
+
+刷完 Debian 12 之后，只要棒子本身没插卡，插电脑上并不会自动有外网（见 Q6，`usb0` 配了 `never-default=true` 且宿主机也没给它开共享）。想让它自己连宿舍网、拔下来插充电头也能单独在线，核心只有两步：**停掉自带热点 + 连 2.4G Wi-Fi**。
+
+**0. 插混未刷机棒子的一个小插曲**
+手头几根同款外壳长相一致，我一开始顺手插进电脑的是另一根还没刷机的原厂棒子：`lsusb` 同样报 `05c6:9091`，`adb` 串号是 `318a18ef`（IMEI `862144066413488`，`msm8916_32_512-userdebug 4.4.4 KTU84P eng.zhongxingfeng.20230327 test-keys`，`Linux version 3.10.28`）。拔下换回已刷好的那根后，立即枚举为 `18d1:d001`（ADB `0123456789`、网卡 `enx1e85c0871748`）。多根同款一起折腾时建议外壳贴标签区分。
+
+**1. 为什么刚刷完自己不上网、又为什么只能连 2.4G**
+- **默认被热点占着**：查 `nmcli dev` 与 `/etc/NetworkManager/system-connections/`，棒子出厂镜像里 `WIFI.nmconnection` 把 `wlan0` 设成了 `802-11-wireless.mode: ap`（SSID `4G-WIFI`，`connection.autoconnect: 是`），上电就自己发热点，不会去连外部路由器。
+- **内置规则早就给 Wi-Fi 让好了路**：查 `/etc/NetworkManager/system-connections/usb.nmconnection`，里面写好了 `method=shared`、`address1=192.168.68.1/24`、`never-default=true`、`route-metric=1500`。也就是说，只要把 `wlan0` 切去连路由器，默认出口就会自然落到 `wlan0`（`metric 600`），完全不会跟 `usb0` 打架。
+- **硬件只支持 2.4GHz**：棒子上的高通 `wcn36xx`（`dmesg` 显示 `WCN v2.0 RadioPhy`）只跑 2.4GHz 频段。我笔记本平时连的是宿舍路由器的 5G 信号 `CU_FnED_5G`，棒子搜不到它，必须连同一路由器的 2.4G 信号 `CU_FnED`（`WPA1 WPA2`）。
+- **`adb shell` 跑 `nmcli` 的分页坑**：直接在 `adb shell` 里敲 `nmcli` 会拉起 `--More--` 分页器卡住会话；而且这根棒子的精简 `adbd` 不支持无 pty 模式，加 `adb shell -T` 会直接报错 `error: device only supports allocating a pty`。解决办法是在 `adb shell` 引号内加 `PAGER=cat` 或管道接 `| cat`。
+
+**2. 实操命令与连通性实测**
+先取消 `WIFI` 热点自启并停用热点，再扫描并连上 `CU_FnED`（命令见第 7 章 `# 9`，密码用占位符表示）：
+- 连接成功后实测 `ip -br addr show wlan0` 拿到 `192.168.1.6/24`；`ip route` 显示 `default via 192.168.1.1 dev wlan0 proto dhcp src 192.168.1.6 metric 600`，`usb0` 保持 `192.168.68.0/24 ... metric 1500`；
+- `PAGER=cat nmcli -f NAME,TYPE,AUTOCONNECT con show` 确认 `CU_FnED` 为 `AUTOCONNECT: 是`、`WIFI` 为 `否`；
+- `ping -c 3 -W 2 223.5.5.5` 3 包 0% 丢包（`14.349–16.762 ms`），`ping -c 2 -W 2 baidu.com` 解析出 `111.63.65.247`（0% 丢包，`18.343–31.465 ms`），用棒子内置 `python3` 访问 `https://www.baidu.com` 返回 `HTTPS: 200`（说明宿舍路由器已统一完成拨号/认证，无需单设备再过校园网网页 Portal）；
+- 从笔记本测试 `192.168.1.6:22` TCP 端口直连可达。
+
+**副作用要写清楚**：停掉 `WIFI` 的 `autoconnect` 并连上 `CU_FnED` 后，棒子不再发射 `4G-WIFI` 热点。以后把它带出宿舍插在充电头上时，手机搜不到 `4G-WIFI`，必须先插电脑走 `192.168.68.1` 或 `adb shell` 切回热点或添加新 Wi-Fi；另外如果换到类似 `HBU-WEB` 这类要求每台设备单独过网页认证的校园网，连上 Wi-Fi 后 `ping 223.5.5.5` 仍会不通，需要在棒子里再用 `curl` 或脚本补一次 Portal 登录。
+
+### Q11 Ubuntu 设置里“USB 以太网”开着是什么意思、有什么用？为什么开着还不抢网络？
+
+插上棒子后，在 Ubuntu 桌面“设置 → 网络”与右上角快捷面板里，会看到 **`USB 以太网` 显示 `已连接` 且开关处于开启状态**，同时 `Wi-Fi`（`CU_FnED_5G`）也保持开启：
+
+![Ubuntu 桌面网络设置：USB 以太网与 Wi-Fi（CU_FnED_5G）同时开启](../../assets/ufi103s-ubuntu-usb-ethernet-and-wifi-settings.jpg)
+
+**1. 这个开关是什么意思、有什么用**
+- **本质**：棒子的 `usb0` 通过 USB RNDIS 虚拟出了一张有线网卡，Ubuntu 把它识别为 `enx1e85c0871748`（界面上显示成“USB 以太网”）。开关开着，意味着笔记本和棒子之间通过 USB 数据线接通了一条 `192.168.68.0/24` 的点对点内网通道（笔记本 `192.168.68.76` ↔ 棒子 `192.168.68.1`）。
+- **开着的作用**：不依赖任何路由器就能低延迟直连棒子（`ssh` / 传文件），就算宿舍 Wi-Fi 断了或把棒子带到没网的地方，插上 USB 线照样能管理它；以后插上实体 SIM 卡想让笔记本走棒子 4G 上网，也是靠这张网卡走数据。
+- **关掉会怎样**：只是把笔记本和棒子之间这条 `192.168.68.x` 的 USB 内网通道断开，不影响 `adb`，也不影响棒子自己连着 `CU_FnED` 上网（依然可以走 Wi-Fi 连 `192.168.1.6`）。
+
+**2. 为什么它开着却没有抢网络（三组信号同次取证）**
+按 Ubuntu 默认策略有线网卡跃点低于 Wi-Fi，开着确实应该抢网；它现在没抢，靠的是 Q9 提到的固定 MAC 绑定与 `有线连接 1` 的 4 个隔离开关。我在同时开启 `USB 以太网` 与 `Wi-Fi` 时，实机抓取宿主机同一次运行的三组信号确认如下：
+
+| 验证维度 | 实测命令与输出证据 | 说明 |
+| --- | --- | --- |
+| 正向对照（USB 通道确实通着） | `ip route` 含 `192.168.68.0/24 dev enx1e85c0871748 proto kernel scope link src 192.168.68.76 metric 100` | `USB 以太网` 真正在工作，只承接 `192.168.68.0/24` 直连棒子网段 |
+| 负向结果（默认出口与 DNS 没被抢走） | `ip route` 默认出口为 `default via 192.168.1.1 dev wlp3s0 proto dhcp src 192.168.1.3 metric 20600`；`resolvectl status` 中 `wlp3s0` 为 `Default Route: yes`（DNS `192.168.1.1 fe80::1`），`enx1e85c0871748` 为 `Default Route: no` | 笔记本所有外网与域名解析仍走 `wlp3s0`（也未与 `198.18.0.0/30 dev Meta` 冲突） |
+| 排除干扰变量（确实是 4 个开关生效） | `nmcli con show "有线连接 1"` 实查 `connection.autoconnect: 是`、`connection.interface-name: enx1e85c0871748`，且 `ipv4.never-default`、`ipv4.ignore-auto-dns`、`ipv6.never-default`、`ipv6.ignore-auto-dns` 全为 `是` | 并非靠关掉开关才不抢网，而是在连接开着的前提下由 4 个开关把默认网关和 DNS 挡在门外 |
+
+### Q12 从 SSH 连接来看，走 Wi-Fi（`192.168.1.6`）和走 USB（`192.168.68.1`）有什么区别？
+
+既然棒子现在同时连着宿舍 Wi-Fi（`192.168.1.6`）和电脑 USB（`192.168.68.1`），实机查 `/etc/ssh/sshd_config.d/20-ufi103s-usb.conf` 与 `iptables -S`：
+- 棒子里只跑着同一个 `ssh.service`，`20-ufi103s-usb.conf` 规定了 `AddressFamily inet`、`PubkeyAuthentication yes`、`PasswordAuthentication yes`、`KbdInteractiveAuthentication no`、`PermitRootLogin no`；当前 `/home/user/.ssh/` 下还没有 `authorized_keys`。
+- `iptables -S` 明确放行了 `-A INPUT -i usb0 -p tcp -m tcp --dport 22 -j ACCEPT` 与 `-A INPUT -i wlan0 -p tcp -m tcp --dport 22 -j ACCEPT`，其余接口 `-A INPUT -p tcp -m tcp --dport 22 -j DROP`（挡住从 4G 蜂窝口入站）。
+- 在笔记本用 `ssh -o BatchMode=yes user@192.168.68.1` 与 `user@192.168.1.6` 实测，两者均直接返回同一批认证方式 `Permission denied (publickey,password).`。
+
+单从 **SSH 连接体验、稳定性与安全边界** 来看，两条路的具体区别如下：
+
+| 对比维度 | USB SSH（`ssh user@192.168.68.1`） | Wi-Fi SSH（`ssh user@192.168.1.6`） |
+| --- | --- | --- |
+| 进到的系统与权限 | 完全相同（同一台 `4G-wifi`、同一个 `user` 账号，均禁 `root` SSH 登录） | 完全相同 |
+| IP 地址稳定性 | **永远固定为 `192.168.68.1`**，不依赖任何路由器 | 由宿舍路由器 DHCP 分配，**重启或租约到期后可能变 IP**（需路由器绑定或配静态 IP / `avahi` mDNS 固定找法） |
+| 网络安全暴露面 | **物理线点对点直连**，只有这台插着棒子的电脑能连 | 暴露在整个 `CU_FnED` 宿舍局域网内，**同一 Wi-Fi 下所有设备都能扫到 `192.168.1.6:22`**（开启 Wi-Fi SSH 前务必改掉镜像默认密码并优先上公钥） |
+| 延迟与传文件速度 | 直连不经过路由器，延迟 `< 1 ms`，`scp`/远程编辑文件不占宿舍 Wi-Fi 带宽 | 需经“笔记本 → 路由器 → 棒子 2.4G”两跳无线，高峰期延迟会有抖动，传大文件明显慢于 USB |
+| 什么情况会断开 | 关掉 Ubuntu 的“USB 以太网”开关，或拔下插充电头时立刻断开 | **不依赖电脑 USB 口**，拔下来插充电头/充电宝也能连；但宿舍 Wi-Fi 断开或换到外面网络后会失联 |
+
+实际搭配下来，平时插电脑上改配置、传文件优先用 `192.168.68.1`（稳且快、充当救砖底线）；拔下来插充电头长期挂机时，再用改好密码/公钥的 Wi-Fi 地址去连。
+
+### Q13 以后插真实 SIM 卡上网还有哪些常见踩坑？
 
 - **断电插卡再上电**：手机 SIM 卡座不支持热插拔，务必先拔棒子、装好卡再供电。
 - **不要抢占端口与重复拨号**：不要在 `NetworkManager` 自动拨号期间反复手工运行 `nmcli connection up modem`，也不要让 VoCat 与 `ModemManager` 同时读写 `/dev/wwan0qmi0` / `/dev/wwan0at0`。
@@ -404,6 +466,16 @@ nmcli device disconnect enx1e85c0871748
 sudo rm -f /etc/udev/rules.d/51-edl.rules /etc/modprobe.d/blacklist-qcserial.conf
 sudo modprobe qcserial
 sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=usb
+
+# 9. 无卡时停掉棒子默认热点并连接宿舍 2.4G Wi-Fi（adb shell 内跑 nmcli 需加 PAGER=cat 防分页卡住）
+~/workspace/tool/platform-tools/adb shell "
+PAGER=cat nmcli connection modify WIFI connection.autoconnect no
+PAGER=cat nmcli connection down WIFI
+PAGER=cat nmcli device wifi rescan
+PAGER=cat nmcli device wifi connect 'CU_FnED' password '<宿舍WiFi密码>'
+ip -br addr show wlan0; ip route
+ping -c 3 -W 2 223.5.5.5
+"
 ```
 
 ---
