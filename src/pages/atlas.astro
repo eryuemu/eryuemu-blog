@@ -102,47 +102,6 @@ function getDisplayHost(url: string): string {
 				color: var(--text-primary);
 			}
 
-			/* Filter Pills */
-			.filter-bar {
-				display: flex;
-				align-items: center;
-				gap: 0.5rem;
-				flex-wrap: wrap;
-				margin-bottom: 2.25rem;
-			}
-
-			.filter-chip {
-				background: var(--bg-secondary);
-				border: 1px solid var(--border);
-				color: var(--text-secondary);
-				font-size: 0.84rem;
-				font-weight: 500;
-				padding: 0.38rem 0.85rem;
-				border-radius: 20px;
-				cursor: pointer;
-				transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-				display: inline-flex;
-				align-items: center;
-				gap: 0.35rem;
-			}
-
-			.filter-chip:hover {
-				color: var(--text-primary);
-				border-color: var(--text-muted);
-			}
-
-			.filter-chip.active {
-				background: var(--text-primary);
-				color: var(--bg);
-				border-color: var(--text-primary);
-			}
-
-			.chip-count {
-				font-size: 0.75rem;
-				opacity: 0.75;
-				font-variant-numeric: tabular-nums;
-			}
-
 			/* Section Blocks */
 			.section-block {
 				margin-bottom: 3.25rem;
@@ -212,6 +171,10 @@ function getDisplayHost(url: string): string {
 				margin-bottom: 0.85rem;
 			}
 
+			.atlas-card-top.is-compact {
+				margin-bottom: 0;
+			}
+
 			.atlas-avatar {
 				width: 48px;
 				height: 48px;
@@ -220,6 +183,10 @@ function getDisplayHost(url: string): string {
 				background: var(--bg-secondary);
 				border: 1px solid var(--border);
 				flex-shrink: 0;
+			}
+
+			.atlas-avatar.is-square {
+				border-radius: 12px;
 			}
 
 			.atlas-monogram {
@@ -330,21 +297,8 @@ function getDisplayHost(url: string): string {
 				</p>
 			</div>
 
-			{activeCategories.length > 1 && (
-				<div class="filter-bar" id="atlas-filter-bar">
-					<button type="button" class="filter-chip active" data-cat="all">
-						全部 <span class="chip-count">{atlasItems.length}</span>
-					</button>
-					{activeCategories.map((cat) => (
-						<button type="button" class="filter-chip" data-cat={cat.id}>
-							{cat.label} <span class="chip-count">{cat.items.length}</span>
-						</button>
-					))}
-				</div>
-			)}
-
 			{activeCategories.map((cat) => (
-				<section class="section-block" data-atlas-section={cat.id}>
+				<section class="section-block">
 					<div class="section-head">
 						<h2 class="section-title">{cat.label}</h2>
 						<span class="section-count">{cat.items.length} 项</span>
@@ -353,12 +307,12 @@ function getDisplayHost(url: string): string {
 					<div class="atlas-grid">
 						{cat.items.map((item) => (
 							<a href={item.link} target="_blank" rel="noopener noreferrer" class="atlas-card">
-								<div class="atlas-card-top">
+								<div class={`atlas-card-top ${!item.desc ? 'is-compact' : ''}`}>
 									{item.avatar ? (
 										<img
 											src={item.avatar}
 											alt={item.title}
-											class="atlas-avatar"
+											class={`atlas-avatar ${item.category === 'sites' || item.category === 'communities' ? 'is-square' : ''}`}
 											referrerpolicy="no-referrer"
 											onerror="this.onerror=null; this.src='data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><rect width=%22100%22 height=%22100%22 fill=%22%238882%22/><text x=%2250%22 y=%2255%22 font-size=%2240%22 text-anchor=%22middle%22 dominant-baseline=%22middle%22 fill=%22%23888%22>✦</text></svg>';"
 										/>
@@ -372,7 +326,7 @@ function getDisplayHost(url: string): string {
 										<div class="atlas-meta">{item.platform || getDisplayHost(item.link)}</div>
 									</div>
 								</div>
-								<p class="atlas-desc">{item.desc}</p>
+								{item.desc && <p class="atlas-desc">{item.desc}</p>}
 								{item.tags && item.tags.length > 0 && (
 									<div class="atlas-tags">
 										{item.tags.map((tag) => (
@@ -387,33 +341,11 @@ function getDisplayHost(url: string): string {
 			))}
 
 			<div class="atlas-footnote">
-				<p>持续整理中——平时刷到有见地的 UP 主、耐读的独立博客或趁手的网站，都会陆续收进这里。如果你也有压箱底的好去处，欢迎在评论区安利给我。</p>
+				<p>懒了 先这样 最近有点过于忙碌了... 我还有一堆事情 我以后有时间再继续加...至少先挖个坑(</p>
 			</div>
 
 			<WalineComments />
 		</main>
 		<Footer />
-
-		<script>
-			document.addEventListener('astro:page-load', () => {
-				const bar = document.getElementById('atlas-filter-bar');
-				if (!bar) return;
-				const chips = bar.querySelectorAll<HTMLButtonElement>('.filter-chip');
-				const sections = document.querySelectorAll<HTMLElement>('[data-atlas-section]');
-
-				chips.forEach((chip) => {
-					if (chip.dataset.bound) return;
-					chip.dataset.bound = '1';
-					chip.addEventListener('click', () => {
-						const target = chip.dataset.cat || 'all';
-						chips.forEach((c) => c.classList.toggle('active', c === chip));
-						sections.forEach((sec) => {
-							const match = target === 'all' || sec.dataset.atlasSection === target;
-							sec.style.display = match ? '' : 'none';
-						});
-					});
-				});
-			});
-		</script>
 	</body>
 </html>

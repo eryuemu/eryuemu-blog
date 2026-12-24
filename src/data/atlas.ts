@@ -10,7 +10,7 @@ export interface AtlasItem {
 	title: string;
 	link: string;
 	category: AtlasCategory;
-	desc: string;
+	desc?: string;
 	avatar?: string;
 	platform?: string;
 	tags?: string[];
@@ -57,5 +57,37 @@ export const atlasItems: AtlasItem[] = [
 		platform: 'Bilibili',
 		desc: '偶然刷到的 B 站 UP 主，讲的很有见解。',
 		tags: ['B站 UP主'],
+	},
+	{
+		title: 'DLsite',
+		link: 'https://www.dlsite.com/index.html',
+		category: 'sites',
+		avatar: '/atlas/dlsite.png',
+		platform: 'dlsite.com',
+		tags: ['同人', '二次元'],
+	},
+	{
+		title: '立创开源硬件平台',
+		link: 'https://oshwhub.com/',
+		category: 'sites',
+		avatar: '/atlas/oshwhub.jpg',
+		platform: 'oshwhub.com',
+		tags: ['开源硬件', 'EDA'],
+	},
+	{
+		title: 'GitHub',
+		link: 'https://github.com/',
+		category: 'sites',
+		avatar: '/atlas/github.png',
+		platform: 'github.com',
+		tags: ['开源', '代码托管'],
+	},
+	{
+		title: 'Galgame 吧',
+		link: 'https://tieba.baidu.com/f?kw=galgame',
+		category: 'communities',
+		avatar: '/atlas/tieba.png',
+		platform: '百度贴吧',
+		tags: ['Galgame', '社区'],
 	},
 ];
