@@ -50,12 +50,6 @@ export const friends: Friend[] = [
     desc: '山水有相逢，来日皆可期',
   },
   {
-    title: '杜鹃声',
-    link: 'https://afogsheep-github-io.pages.dev/',
-    logo: 'https://afogsheep-github-io.pages.dev/images/avatar.webp',
-    desc: 'AAAFORGE的技术博客',
-  },
-  {
     title: "LonelyBingの小窝",
     link: 'https://lonelybing.top',
     logo: 'https://img.lonelybing.top/file/头像/1789400498937.jpg',
