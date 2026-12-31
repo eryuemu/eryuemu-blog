@@ -68,12 +68,6 @@ export const friends: Friend[] = [
     desc: '把喜欢的事，慢慢存起来。',
   },
   {
-    title: '星河hm的小窝',
-    link: 'https://www.xhehm.com/',
-    logo: '/friends/xhehm.png',
-    desc: '12年出生的开发者，擅长编程，网上冲浪爱好者，喜欢探索新技术和分享知识。',
-  },
-  {
     title: 'Pod in Wonderland',
     link: 'https://pod.wang/',
     logo: 'https://pod.wang/img/about/avatar.jpg',
